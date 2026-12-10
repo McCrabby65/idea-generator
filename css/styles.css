@@ -146,6 +146,14 @@ textarea { resize: vertical; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+.raw-reply { margin-top: .6rem; color: var(--muted); font-size: .88rem; }
+.raw-reply summary { cursor: pointer; color: var(--gold-2); }
+.raw-reply pre {
+  white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: .75rem; margin: .5rem 0;
+  font-size: .8rem; color: var(--text);
+}
+
 /* ---------- idea cards ---------- */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 1.1rem; margin-top: .75rem; }
 .card {

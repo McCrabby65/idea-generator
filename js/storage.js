@@ -7,7 +7,7 @@ const FAVORITES_KEY = 'isekaiForge.favorites.v1';
 const DEFAULTS = {
   provider: 'openai',
   temperature: 1.0,
-  maxTokens: 4096,
+  maxTokens: 8192,
   perProvider: {}, // { [providerId]: { apiKey, model, port, host, baseUrl } }
 };
 
@@ -26,6 +26,8 @@ export function loadSettings() {
   const s = { ...DEFAULTS, ...read(SETTINGS_KEY, {}) };
   s.perProvider = { ...(s.perProvider || {}) };
   if (!PROVIDERS[s.provider]) s.provider = DEFAULTS.provider;
+  // v1 shipped with 4096, which is too small for several ideas from a thinking model.
+  if (!s.tokensMigrated) { if (Number(s.maxTokens) === 4096) s.maxTokens = 8192; s.tokensMigrated = true; }
   return s;
 }
 export function saveSettings(s) { return write(SETTINGS_KEY, s); }
@@ -41,7 +43,7 @@ export function activeConfig(s, overrides = {}) {
     model: (cfg.model || PROVIDERS[id].defaultModel || '').trim(),
     baseUrl: resolveBaseUrl(id, cfg),
     temperature: Number(s.temperature),
-    maxTokens: Number(s.maxTokens) || 4096,
+    maxTokens: Number(s.maxTokens) || 8192,
     ...overrides,
   };
 }

@@ -114,6 +114,13 @@ function networkHint(id, url) {
     `blocker, or the provider refusing browser (CORS) requests.`;
 }
 
+// Details about the most recent reply (was it cut off by the token limit?).
+export const lastReply = { truncated: false, finish: '' };
+function noteFinish(reason, truncatedValues) {
+  lastReply.finish = reason || '';
+  lastReply.truncated = truncatedValues.includes(reason);
+}
+
 const isOpenAIReasoning = (model) => /^(o\d|gpt-5)/i.test(model);
 
 // ---------------------------------------------------------------- chat
@@ -148,6 +155,9 @@ async function chatOpenAI(s, system, user) {
     body.temperature = s.temperature;
   }
 
+  // JSON mode: hosted OpenAI-style APIs support it; local servers vary, so skip there.
+  if (s.json && !PROVIDERS[s.provider].local) body.response_format = { type: 'json_object' };
+
   const headers = { 'Content-Type': 'application/json' };
   if (s.apiKey) headers.Authorization = `Bearer ${s.apiKey}`;
   if (s.provider === 'openrouter') {
@@ -163,13 +173,16 @@ async function chatOpenAI(s, system, user) {
     data = await send();
   } catch (err) {
     // Some models reject temperature or the token-limit parameter name; retry once without.
-    if (err.status === 400 && /temperature/i.test(err.body || '') && 'temperature' in body) {
+    if (err.status >= 400 && err.status < 500 && 'response_format' in body && /response_format|json/i.test(err.body || '')) {
+      delete body.response_format; data = await send();
+    } else if (err.status === 400 && /temperature/i.test(err.body || '') && 'temperature' in body) {
       delete body.temperature; data = await send();
     } else if (err.status === 400 && /max_tokens/i.test(err.body || '') && 'max_tokens' in body) {
       body.max_completion_tokens = body.max_tokens; delete body.max_tokens; data = await send();
     } else throw err;
   }
 
+  noteFinish(data?.choices?.[0]?.finish_reason, ['length']);
   const msg = data?.choices?.[0]?.message;
   let text = msg?.content;
   if (Array.isArray(text)) text = text.map((c) => c.text || '').join('');
@@ -200,6 +213,7 @@ async function chatAnthropic(s, system, user) {
     if (err.status === 400 && /temperature/i.test(err.body || '')) { delete body.temperature; data = await send(); }
     else throw err;
   }
+  noteFinish(data?.stop_reason, ['max_tokens']);
   const text = (data?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
   if (!text) throw new Error('Claude returned an empty reply.');
   return text;
@@ -219,9 +233,11 @@ async function chatGemini(s, system, user) {
     body: JSON.stringify(body),
   }, s.provider);
   const cand = data?.candidates?.[0];
-  const text = (cand?.content?.parts || []).map((p) => p.text || '').join('');
+  noteFinish(cand?.finishReason, ['MAX_TOKENS']);
+  const text = (cand?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
   if (!text) {
     const why = cand?.finishReason || data?.promptFeedback?.blockReason || 'unknown reason';
+    if (why === 'MAX_TOKENS') throw new Error('Gemini used up its token budget thinking before it wrote anything. Raise Max tokens in Settings (try 16000).');
     throw new Error(`Gemini returned no text (${why}).`);
   }
   return text;

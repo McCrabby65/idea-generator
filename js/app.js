@@ -1,5 +1,5 @@
 // app.js — UI wiring for Isekai Idea Forge.
-import { PROVIDERS, chat, listModels } from './providers.js';
+import { PROVIDERS, chat, listModels, lastReply } from './providers.js';
 import { OPTIONS, pick, rollIngredients } from './tables.js';
 import {
   loadSettings, saveSettings, clearSettings, activeConfig, loadFavorites, saveFavorites,
@@ -147,7 +147,7 @@ function dialogConfig() {
     ...settings,
     provider: $('setProvider').value,
     temperature: Number($('setTemp').value),
-    maxTokens: Number($('setMaxTokens').value) || 4096,
+    maxTokens: Number($('setMaxTokens').value) || 8192,
     perProvider: dialogDraft,
   };
   return { draft, cfg: activeConfig(draft) };
@@ -292,38 +292,143 @@ async function generate() {
 
   setBusy(true);
   setStatus(`<span class="spinner"></span>Opening a portal via ${escapeHtml(PROVIDERS[cfg.provider].label)}…`, '', true);
+  let text = '';
   try {
-    const text = await chat(cfg, system, user);
+    text = await chat(cfg, system, user);
     const ideas = parseIdeas(text);
-    if (!ideas.length) throw new Error('The model replied, but no ideas could be read from it. Try again or pick a different model.');
+    if (!ideas.length) {
+      const why = lastReply.truncated
+        ? `The reply was cut off by the Max tokens limit (${cfg.maxTokens}). Raise Max tokens in Settings, or ask for fewer ideas.`
+        : 'The model replied, but no ideas could be read from it. Try again or pick a different model.';
+      throw Object.assign(new Error(why), { raw: text });
+    }
     renderIdeas(ideas);
-    setStatus(`Forged ${ideas.length} idea${ideas.length > 1 ? 's' : ''}. Star the ones worth keeping.`, 'ok');
+    const note = lastReply.truncated ? ' (The reply was cut off, so some ideas may be missing — raise Max tokens in Settings.)' : '';
+    setStatus(`Forged ${ideas.length} idea${ideas.length > 1 ? 's' : ''}. Star the ones worth keeping.${note}`, 'ok');
     // Fresh dice for next time so repeated clicks stay varied.
     ingredients = rollIngredients();
     renderIngredients();
   } catch (err) {
-    setStatus(escapeHtml(err.message), 'error', true);
+    showError(err.message, err.raw ?? '');
   } finally {
     setBusy(false);
   }
 }
 
-// Tolerant JSON extraction: strips fences, finds the outermost object/array.
+// Error message plus, when available, the model's raw reply for troubleshooting.
+function showError(message, raw) {
+  setStatus(escapeHtml(message), 'error', true);
+  if (!raw) return;
+  const details = document.createElement('details');
+  details.className = 'raw-reply';
+  details.innerHTML = `<summary>Show the model's raw reply</summary>
+    <pre></pre>
+    <button type="button" class="btn ghost small">Copy raw reply</button>`;
+  details.querySelector('pre').textContent = raw;
+  details.querySelector('button').addEventListener('click', () => copyText(raw));
+  $('status').append(details);
+}
+
+// ------------------------------------------------------------- parsing
+// Models wrap JSON in all sorts of things: code fences, <think> blocks, chatty
+// intros, trailing commas, different key names, or a reply cut off mid-idea.
+// This tries progressively harder to recover whatever ideas are there.
+
+const KEY_ALIASES = {
+  title: ['title', 'name', 'series_title', 'seriestitle', 'series', 'idea_title'],
+  tone: ['tone', 'genre', 'mood'],
+  logline: ['logline', 'log_line', 'pitch', 'premise', 'summary', 'hook_line'],
+  arrival: ['arrival', 'how_they_arrive', 'transport', 'isekai_method', 'arrival_method'],
+  protagonist: ['protagonist', 'hero', 'main_character', 'mc'],
+  cheat: ['cheat', 'cheat_skill', 'power', 'ability', 'cheat_and_catch', 'skill'],
+  world: ['world', 'setting', 'world_setting'],
+  conflict: ['conflict', 'central_conflict', 'main_conflict', 'stakes'],
+  cast: ['cast', 'supporting_cast', 'characters', 'side_characters'],
+  twist: ['twist', 'mid_series_twist', 'reveal'],
+  hook: ['hook', 'opening_hook', 'opening', 'opening_scene', 'first_chapter', 'chapter_one_hook'],
+};
+
+function normalizeIdea(obj) {
+  const flat = {};
+  for (const [k, v] of Object.entries(obj)) flat[k.toLowerCase().replace(/[\s-]+/g, '_')] = v;
+  const out = {};
+  for (const [field, aliases] of Object.entries(KEY_ALIASES)) {
+    const hit = aliases.find((a) => flat[a] != null && flat[a] !== '');
+    if (hit) out[field] = flat[hit];
+  }
+  if (typeof out.cast === 'string') out.cast = out.cast.split(/\n|;\s*/).map((x) => x.replace(/^[-•*]\s*/, '').trim()).filter(Boolean);
+  return out;
+}
+
+function tryJSON(str) {
+  try { return JSON.parse(str); } catch { /* fall through */ }
+  // Common repairs: trailing commas, smart quotes used as JSON quotes.
+  const fixed = str.replace(/,\s*([}\]])/g, '$1').replace(/[“”]/g, '"');
+  try { return JSON.parse(fixed); } catch { return null; }
+}
+
+// Pull every complete, balanced {...} object out of a string. Rescues the
+// finished ideas from a reply that was cut off partway through.
+function balancedObjects(str) {
+  const found = [];
+  let depth = 0, start = -1, inStr = false, esc = false;
+  for (let i = 0; i < str.length; i++) {
+    const c = str[i];
+    if (inStr) {
+      if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    else if (c === '{') { if (depth === 0) start = i; depth++; }
+    else if (c === '}' && depth > 0) { depth--; if (depth === 0 && start >= 0) { found.push(str.slice(start, i + 1)); start = -1; } }
+  }
+  return found;
+}
+
+// Find the list of ideas inside whatever structure the model returned.
+function findIdeaList(data) {
+  if (!data || typeof data !== 'object') return [];
+  if (Array.isArray(data)) {
+    if (data.some((x) => x && typeof x === 'object' && normalizeIdea(x).title)) return data;
+    for (const v of data) { const r = findIdeaList(v); if (r.length) return r; }
+    return [];
+  }
+  if (normalizeIdea(data).title && !Object.values(data).some(Array.isArray)) return [data];
+  for (const v of Object.values(data)) { const r = findIdeaList(v); if (r.length) return r; }
+  return normalizeIdea(data).title ? [data] : [];
+}
+
 export function parseIdeas(text) {
-  let t = String(text).trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
-  const tryParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
-  let data = tryParse(t);
-  if (!data) {
+  let t = String(text ?? '');
+  t = t.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();   // reasoning blocks
+  const fence = t.match(/```(?:json|JSON)?\s*([\s\S]*?)```/);
+  if (fence) t = fence[1].trim();
+  else t = t.replace(/^```(?:json)?\s*/i, '');                                   // unclosed fence (cut off)
+
+  let list = [];
+  const whole = tryJSON(t);
+  if (whole) list = findIdeaList(whole);
+
+  if (!list.length) {
     const o1 = t.indexOf('{'), o2 = t.lastIndexOf('}');
-    if (o1 !== -1 && o2 > o1) data = tryParse(t.slice(o1, o2 + 1));
-  }
-  if (!data) {
     const a1 = t.indexOf('['), a2 = t.lastIndexOf(']');
-    if (a1 !== -1 && a2 > a1) data = tryParse(t.slice(a1, a2 + 1));
+    const slices = [];
+    if (o1 !== -1 && o2 > o1) slices.push(t.slice(o1, o2 + 1));
+    if (a1 !== -1 && a2 > a1) slices.push(t.slice(a1, a2 + 1));
+    for (const sl of slices) { const d = tryJSON(sl); if (d) { list = findIdeaList(d); if (list.length) break; } }
   }
-  const list = Array.isArray(data) ? data : (data?.ideas || (data?.title ? [data] : []));
+
+  if (!list.length) {
+    // Salvage: the outer object is broken (often truncated), so look inside it
+    // for complete idea objects.
+    const inner = t.replace(/^\s*\{\s*"[^"]*"\s*:\s*\[/, '');
+    list = balancedObjects(inner).map(tryJSON).filter((o) => o && normalizeIdea(o).title);
+  }
+
   return list
-    .filter((x) => x && typeof x === 'object' && x.title)
+    .filter((x) => x && typeof x === 'object')
+    .map(normalizeIdea)
+    .filter((x) => x.title)
     .map((x) => ({ ...x, id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()) }));
 }
 
@@ -475,7 +580,7 @@ async function expandIdea(idea, btn) {
     if (fav) { fav.expansion = idea.expansion; saveFavorites(favorites); }
     showExpansion(idea);
   } catch (err) {
-    setStatus(escapeHtml(err.message), 'error', true);
+    showError(err.message);
     toast('Expand failed — see message above');
   } finally {
     btn.disabled = false; btn.textContent = label;
