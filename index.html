@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Isekai Idea Forge</title>
+  <meta name="description" content="Generate random isekai fantasy story ideas with the AI provider of your choice." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Source+Serif+4:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="brand">
+      <span class="sigil" aria-hidden="true">✦</span>
+      <div>
+        <h1>Isekai Idea Forge</h1>
+        <p class="tagline">Another world is just one roll away.</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span id="providerBadge" class="badge" title="Current AI provider and model"></span>
+      <button id="openSettings" class="btn ghost" type="button">⚙ Settings</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" role="tab" data-tab="forge" aria-selected="true">Forge</button>
+    <button class="tab" role="tab" data-tab="favorites" aria-selected="false">Favorites <span id="favCount" class="count">0</span></button>
+  </nav>
+
+  <main>
+    <!-- ============ FORGE ============ -->
+    <section id="tab-forge" class="tab-panel">
+      <form id="forgeForm" class="panel controls" autocomplete="off">
+        <div class="grid">
+          <label>Tone
+            <select id="optTone"></select>
+          </label>
+          <label>How they arrive
+            <select id="optArrival"></select>
+          </label>
+          <label>Former life
+            <select id="optFormerLife"></select>
+          </label>
+          <label>Cheat / power
+            <select id="optCheat"></select>
+          </label>
+          <label>Number of ideas
+            <select id="optCount">
+              <option>1</option><option>2</option><option selected>3</option>
+              <option>4</option><option>5</option><option>6</option>
+            </select>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="optSubvert" checked />
+            Subvert the usual tropes
+          </label>
+        </div>
+
+        <label class="full"><span>Extra instructions <span class="muted">(optional)</span></span>
+          <textarea id="optNotes" rows="2" placeholder="e.g. Middle-aged protagonist, no harem, humor like Discworld…"></textarea>
+        </label>
+
+        <div class="ingredients">
+          <div class="ing-head">
+            <span>🎲 Dice-rolled ingredients <span class="muted">— the AI must use these</span></span>
+            <label class="check small"><input type="checkbox" id="useIngredients" checked /> use</label>
+          </div>
+          <div id="ingredientChips" class="chips"></div>
+          <button id="rerollIngredients" type="button" class="btn ghost small">Reroll ingredients</button>
+        </div>
+
+        <div class="actions">
+          <button id="surpriseBtn" type="button" class="btn ghost">🎲 Randomize all</button>
+          <button id="generateBtn" type="submit" class="btn primary">Forge ideas</button>
+        </div>
+      </form>
+
+      <div id="status" class="status" role="status" aria-live="polite"></div>
+      <div id="results" class="cards"></div>
+    </section>
+
+    <!-- ============ FAVORITES ============ -->
+    <section id="tab-favorites" class="tab-panel" hidden>
+      <div class="panel fav-toolbar">
+        <p class="muted">Ideas you star are kept in this browser.</p>
+        <div class="actions">
+          <button id="exportFavs" type="button" class="btn ghost">Download as Markdown</button>
+          <button id="clearFavs" type="button" class="btn danger ghost">Clear all</button>
+        </div>
+      </div>
+      <div id="favorites" class="cards"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    Your API keys and settings stay in this browser (localStorage) and are sent only to the provider you choose.
+  </footer>
+
+  <!-- ============ SETTINGS DIALOG ============ -->
+  <dialog id="settingsDialog" class="dialog">
+    <form id="settingsForm" method="dialog" autocomplete="off">
+      <h2>AI Settings</h2>
+
+      <label>Provider
+        <select id="setProvider"></select>
+      </label>
+
+      <div id="rowKey">
+        <label><span>API key &nbsp;<a id="keyLink" class="muted small" target="_blank" rel="noopener">get a key ↗</a></span>
+          <div class="input-row">
+            <input id="setApiKey" type="password" spellcheck="false" placeholder="sk-…" />
+            <button id="toggleKey" type="button" class="btn ghost small" aria-label="Show or hide key">Show</button>
+          </div>
+        </label>
+      </div>
+
+      <div id="rowLocal" class="grid two" hidden>
+        <label>Host
+          <input id="setHost" type="text" placeholder="http://localhost" />
+        </label>
+        <label>Port
+          <input id="setPort" type="number" min="1" max="65535" />
+        </label>
+      </div>
+
+      <div id="rowBaseUrl" hidden>
+        <label><span>Base URL <span class="muted">(OpenAI-compatible, ending in /v1)</span></span>
+          <input id="setBaseUrl" type="url" placeholder="https://my-server.example.com/v1" />
+        </label>
+      </div>
+
+      <label>Model
+        <div class="input-row">
+          <input id="setModel" type="text" list="modelList" spellcheck="false" />
+          <button id="fetchModels" type="button" class="btn ghost small">Fetch list</button>
+        </div>
+        <datalist id="modelList"></datalist>
+      </label>
+
+      <div class="grid two">
+        <label><span>Creativity (temperature) <output id="tempOut" class="muted"></output></span>
+          <input id="setTemp" type="range" min="0" max="1.5" step="0.05" />
+        </label>
+        <label>Max tokens
+          <input id="setMaxTokens" type="number" min="256" max="64000" step="256" />
+        </label>
+      </div>
+
+      <p id="settingsMsg" class="status small" role="status" aria-live="polite"></p>
+
+      <div class="actions spread">
+        <button id="forgetAll" type="button" class="btn danger ghost small">Forget all keys</button>
+        <div class="actions">
+          <button id="testConn" type="button" class="btn ghost">Test</button>
+          <button id="saveSettings" type="submit" class="btn primary" value="save">Save</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============ EXPAND DIALOG ============ -->
+  <dialog id="expandDialog" class="dialog wide">
+    <div class="dialog-head">
+      <h2 id="expandTitle">Expanded premise</h2>
+      <button id="closeExpand" type="button" class="btn ghost small" aria-label="Close">✕</button>
+    </div>
+    <div id="expandBody" class="prose"></div>
+    <div class="actions">
+      <button id="copyExpand" type="button" class="btn ghost">Copy</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
